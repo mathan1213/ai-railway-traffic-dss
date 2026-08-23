@@ -1,0 +1,343 @@
+[1mdiff --git a/CLAUDE.md b/CLAUDE.md[m
+[1mindex e69de29..73cbe78 100644[m
+[1m--- a/CLAUDE.md[m
+[1m+++ b/CLAUDE.md[m
+[36m@@ -0,0 +1,259 @@[m
+[32m+[m[32m# CLAUDE.md[m
+[32m+[m
+[32m+[m[32m## Project Purpose[m
+[32m+[m
+[32m+[m[32mThe AI-Assisted Railway Traffic Decision Support System (DSS) is a prototype[m
+[32m+[m[32mthat ingests live railway state data, detects and predicts traffic[m
+[32m+[m[32mconflicts, explains predicted risk, generates and safety-validates[m
+[32m+[m[32mcandidate actions, and ranks recommendations for human dispatchers. The[m
+[32m+[m[32msystem assists — it does not replace — human decision-making. Every[m
+[32m+[m[32mrecommendation must be explainable and auditable.[m
+[32m+[m
+[32m+[m[32m## Architecture[m
+[32m+[m
+[32m+[m[32m- **Style:** Modular monolith prototype. All module communication happens[m
+[32m+[m[32m  through narrow, typed, in-process Python interfaces. **Do not use[m
+[32m+[m[32m  microservices.**[m
+[32m+[m[32m- **Backend:** FastAPI + Pydantic + SQLAlchemy[m
+[32m+[m[32m- **Frontend:** React + TypeScript[m
+[32m+[m[32m- **Backend API:** REST + WebSocket[m
+[32m+[m[32m- **Core technologies:** NetworkX, SimPy, XGBoost, SHAP, OR-Tools[m
+[32m+[m
+[32m+[m[32m## Module Responsibilities[m
+[32m+[m
+[32m+[m[32m| Module | Responsibility |[m
+[32m+[m[32m|---|---|[m
+[32m+[m[32m| `models` | Shared typed domain contracts (Domain/Pydantic Models): `station`, `train`, `track`, `signal_switch`, `candidate_action`, `safety_result`, `recommendation` |[m
+[32m+[m[32m| `ingestion` | Accept raw external payloads, produce `RawRecord` |[m
+[32m+[m[32m| `validation` | Validate raw records into `ValidatedRecord` or errors |[m
+[32m+[m[32m| `graph` | Build/maintain the railway topology as a `RailwayGraph` (NetworkX) |[m
+[32m+[m[32m| `state_manager` | Own the authoritative `StateSnapshot`, versioned state |[m
+[32m+[m[32m| `simulation` | Project future timelines from state (SimPy) |[m
+[32m+[m[32m| `conflict_detection` | Detect `Conflict[]` from state/simulated timelines |[m
+[32m+[m[32m| `prediction` | Predict `RiskScore` for conflicts (XGBoost) |[m
+[32m+[m[32m| `explanation` | Explain risk predictions via `FeatureContribution[]` (SHAP) |[m
+[32m+[m[32m| `whatif` | Generate `CandidateAction[]` scenarios for a conflict |[m
+[32m+[m[32m| `optimization` | Optimize/rank candidate actions against constraints (OR-Tools) |[m
+[32m+[m[32m| `safety` | Independently validate actions for safety compliance |[m
+[32m+[m[32m| `ranking` | Produce final `Recommendation[]` from safety-passed actions |[m
+[32m+[m[32m| `orchestration` | Coordinate module calls in response to state-change events |[m
+[32m+[m[32m| `audit` | Record decision trails for all recommendation outputs |[m
+[32m+[m[32m| `db` | Persistence layer (SQLAlchemy) |[m
+[32m+[m
+[32m+[m[32m## Dependency Direction[m
+[32m+[m
+[32m+[m[32mThe architecture is **not** a single linear dependency chain. Modules[m
+[32m+[m[32mdepend on each other according to the following dependency map:[m
+[32m+[m
+[32m+[m[32m- `models` (Domain/Pydantic Models): shared typed contracts consumed by[m
+[32m+[m[32m  backend modules.[m
+[32m+[m[32m- `ingestion` -> `validation`[m
+[32m+[m[32m- `validation` -> `graph`, `state_manager`[m
+[32m+[m[32m- `graph` -> `state_manager`, `simulation`, `conflict_detection`,[m
+[32m+[m[32m  `optimization`, `safety`[m
+[32m+[m[32m- `state_manager` -> `simulation`, `conflict_detection`, `whatif`,[m
+[32m+[m[32m  `optimization`, `safety`[m
+[32m+[m[32m- `simulation` -> `conflict_detection`[m
+[32m+[m[32m- `conflict_detection` -> `prediction`, `whatif`[m
+[32m+[m[32m- `prediction` -> `explanation`, `ranking`[m
+[32m+[m[32m- `whatif` -> `optimization`[m
+[32m+[m[32m- `safety` is independent of `prediction` and `optimization` internals;[m
+[32m+[m[32m  it consumes `state_manager` + `graph` + explicit safety constraints.[m
+[32m+[m[32m- `optimization` consumes `CandidateAction` + `graph` + `state_manager`[m
+[32m+[m[32m  and must not bypass Safety Validation.[m
+[32m+[m[32m- `ranking` consumes safety-passed actions + risk scores + confidence.[m
+[32m+[m[32m- `orchestration` coordinates the required modules; it is **not** a[m
+[32m+[m[32m  dependency of the modules it coordinates.[m
+[32m+[m[32m- `audit` is a cross-cutting capability used at decision points; it is[m
+[32m+[m[32m  not a normal downstream business-logic dependency.[m
+[32m+[m[32m- REST API depends on orchestration/state/audit services.[m
+[32m+[m[32m- WebSocket depends on the API/application service layer.[m
+[32m+[m[32m- Frontend depends only on REST/WebSocket contracts.[m
+[32m+[m[32m- `db` (Database) is an infrastructure/persistence layer and must not[m
+[32m+[m[32m  be treated as a linear business-module dependency.[m
+[32m+[m
+[32m+[m[32mModules may consume explicitly defined interfaces and shared domain[m
+[32m+[m[32mmodels according to the dependency map. They must not create circular[m
+[32m+[m[32mdependencies. `safety` must not depend on `prediction` or[m
+[32m+[m[32m`optimization` internals (see Safety Rules).[m
+[32m+[m
+[32m+[m[32m## Interface Preservation Rules[m
+[32m+[m
+[32m+[m[32mThe following interface contracts are fixed and must be preserved[m
+[32m+[m[32mexactly (signature and semantics) unless a change is explicitly[m
+[32m+[m[32mrequested by the user:[m
+[32m+[m
+[32m+[m[32m```[m
+[32m+[m[32mingest(raw_payload) -> RawRecord[m
+[32m+[m[32mvalidate(raw_record) -> ValidatedRecord | ValidationError[][m
+[32m+[m[32mbuild_graph(topology_data) -> RailwayGraph[m
+[32m+[m[32mget_graph() -> RailwayGraph[m
+[32m+[m[32mapply_update(validated_record) -> StateSnapshot[m
+[32m+[m[32mget_current_state() -> StateSnapshot[m
+[32m+[m[32mget_state_at(version) -> StateSnapshot[m
+[32m+[m[32mrun_projection(state_snapshot, horizon_minutes) -> SimulatedTimeline[m
+[32m+[m[32mdetect_conflicts(state_snapshot, simulated_timeline=None) -> Conflict[][m
+[32m+[m[32mpredict_risk(conflict, features) -> RiskScore[m
+[32m+[m[32mexplain(risk_model, features) -> FeatureContribution[][m
+[32m+[m[32mgenerate_scenarios(conflict, state_snapshot) -> CandidateAction[][m
+[32m+[m[32moptimize(candidate_actions, constraints, objective) -> RankedCandidateAction[][m
+[32m+[m[32mvalidate_action(candidate_action, state_snapshot) -> SafetyValidationResult[m
+[32m+[m[32mrank(safety_passed_actions, risk_scores, confidence) -> Recommendation[][m
+[32m+[m[32mhandle_state_change(event) -> Recommendation[][m
+[32m+[m[32m```[m
+[32m+[m
+[32m+[m[32m- Do not rename, remove, or change the signature of any existing[m
+[32m+[m[32m  interface.[m
+[32m+[m[32m- New modules must **consume** existing interfaces rather than[m
+[32m+[m[32m  duplicating their logic.[m
+[32m+[m[32m- Do not implement future modules early (see `ROADMAP.md` phase order).[m
+[32m+[m[32m- Do not rewrite working modules or modify unrelated modules.[m
+[32m+[m[32m- Do not refactor unrelated code.[m
+[32m+[m
+[32m+[m[32m## API Contract Rules[m
+[32m+[m
+[32m+[m[32mThe following endpoints are fixed:[m
+[32m+[m
+[32m+[m[32m```[m
+[32m+[m[32mGET  /health[m
+[32m+[m[32mGET  /network[m
+[32m+[m[32mGET  /trains[m
+[32m+[m[32mGET  /state[m
+[32m+[m[32mPOST /state/update[m
+[32m+[m[32mPOST /predict-risk[m
+[32m+[m[32mPOST /what-if[m
+[32m+[m[32mPOST /optimize[m
+[32m+[m[32mPOST /validate-action[m
+[32m+[m[32mGET  /suggestions[m
+[32m+[m[32mPOST /suggestions/{id}/approve[m
+[32m+[m[32mPOST /suggestions/{id}/reject[m
+[32m+[m[32mWS   /ws/operations[m
+[32m+[m[32m```[m
+[32m+[m
+[32m+[m[32mEndpoint paths, HTTP methods, and their intended responsibilities must[m
+[32m+[m[32mnot be changed unless explicitly requested.[m
+[32m+[m
+[32m+[m[32m## Canonical Folder Structure[m
+[32m+[m
+[32m+[m[32mThis is the canonical repository structure:[m
+[32m+[m
+[32m+[m[32m```[m
+[32m+[m[32mbackend/[m
+[32m+[m[32m  app/[m
+[32m+[m[32m    main.py[m
+[32m+[m[32m    api/[m
+[32m+[m[32m      routes_network.py[m
+[32m+[m[32m      routes_state.py[m
+[32m+[m[32m      routes_prediction.py[m
+[32m+[m[32m      routes_optimization.py[m
+[32m+[m[32m      routes_suggestions.py[m
+[32m+[m[32m      ws_operations.py[m
+[32m+[m[32m    core/[m
+[32m+[m[32m      config.py[m
+[32m+[m[32m      logging_config.py[m
+[32m+[m[32m    models/[m
+[32m+[m[32m    ingestion/[m
+[32m+[m[32m    validation/[m
+[32m+[m[32m    graph/[m
+[32m+[m[32m    state_manager/[m
+[32m+[m[32m    simulation/[m
+[32m+[m[32m    conflict_detection/[m
+[32m+[m[32m    prediction/[m
+[32m+[m[32m    explanation/[m
+[32m+[m[32m    whatif/[m
+[32m+[m[32m    optimization/[m
+[32m+[m[32m    safety/[m
+[32m+[m[32m    ranking/[m
+[32m+[m[32m    orchestration/[m
+[32m+[m[32m    audit/[m
+[32m+[m[32m    db/[m
+[32m+[m[32m      models.py[m
+[32m+[m[32m      session.py[m
+[32m+[m[32m      migrations/[m
+[32m+[m[32m  tests/[m
+[32m+[m[32m    unit/[m
+[32m+[m[32m    integration/[m
+[32m+[m[32m  data/[m
+[32m+[m[32m    synthetic/[m
+[32m+[m[32m    trained_models/[m
+[32m+[m[32m  requirements.txt[m
+[32m+[m[32m  pyproject.toml[m
+[32m+[m[32mfrontend/[m
+[32m+[m[32m  src/[m
+[32m+[m[32m    components/[m
+[32m+[m[32m      NetworkView/[m
+[32m+[m[32m      SuggestionFeed/[m
+[32m+[m[32m      ExplanationPanel/[m
+[32m+[m[32m      DataQualityBanner/[m
+[32m+[m[32m      AuditTrailViewer/[m
+[32m+[m[32m    hooks/[m
+[32m+[m[32m      useOperationsSocket.ts[m
+[32m+[m[32m    api/[m
+[32m+[m[32m    App.tsx[m
+[32m+[m[32m  package.json[m
+[32m+[m[32m  tsconfig.json[m
+[32m+[m[32mdocs/[m
+[32m+[m[32m  architecture.md[m
+[32m+[m[32m  api_contract.md[m
+[32m+[m[32m  db_schema.md[m
+[32m+[m[32m  ethics_and_safety.md[m
+[32m+[m[32m  limitations.md[m
+[32m+[m[32m  evaluation_methodology.md[m
+[32m+[m[32m```[m
+[32m+[m
+[32m+[m[32mAgents must not rename, move, or create alternative module directories[m
+[32m+[m[32munless explicitly requested.[m
+[32m+[m
+[32m+[m[32m## Safety Rules[m
+[32m+[m
+[32m+[m[32m- `safety` (Safety Validation) must remain **independent** from the[m
+[32m+[m[32m  internal logic of `prediction` and `optimization`. It validates[m
+[32m+[m[32m  candidate actions against explicit safety constraints, not against[m
+[32m+[m[32m  model internals or optimizer heuristics.[m
+[32m+[m[32m- All decision outputs that reach a human dispatcher must be traceable[m
+[32m+[m[32m  through `audit`.[m
+[32m+[m[32m- Never commit secrets, API keys, passwords, credentials, or `.env`[m
+[32m+[m[32m  files.[m
+[32m+[m
+[32m+[m[32m## Testing Rules[m
+[32m+[m
+[32m+[m[32m- Every module requires unit tests.[m
+[32m+[m[32m- Integration tests are required where module boundaries interact.[m
+[32m+[m[32m- Existing tests must remain passing at all times.[m
+[32m+[m[32m- Do not implement a module without also implementing its tests.[m
+[32m+[m
+[32m+[m[32m## Documentation Rules[m
+[32m+[m
+[32m+[m[32m- Keep documentation synchronized with implementation.[m
+[32m+[m[32m- Update `PROJECT_STATE.md` and `CHANGELOG.md` whenever a module's[m
+[32m+[m[32m  status changes.[m
+[32m+[m[32m- Do not generate large explanations or unnecessary files.[m
+[32m+[m
+[32m+[m[32m## Git Rules[m
+[32m+[m
+[32m+[m[32m- GitHub is the source of truth for project state.[m
+[32m+[m[32m- Do not commit secrets, credentials, or `.env` files.[m
+[32m+[m[32m- Keep commits scoped to the module being worked on.[m
+[32m+[m
+[32m+[m[32m## AI-Agent Rules[m
+[32m+[m
+[32m+[m[32m1. **Read `CLAUDE.md` and `PROJECT_STATE.md` before writing any code.**[m
+[32m+[m[32m2. **Implement only the module explicitly requested** — do not[m
+[32m+[m[32m   implement future modules early, and do not touch unrelated modules.[m
+[32m+[m[32m3. Preserve the existing folder structure.[m
+[32m+[m[32m4. Preserve existing interfaces exactly as specified above.[m
+[32m+[m[32m5. Prefer small, typed, testable functions/classes.[m
+[32m+[m[32m6. Avoid unnecessary dependencies.[m
+[32m+[m[32m7. Do not install dependencies unless the task explicitly requires it.[m
+[32m+[m[32m8. Do not generate large explanations or unnecessary files.[m
+[32m+[m[32m9. After changes, update `PROJECT_STATE.md` and `CHANGELOG.md`.[m
+[32m+[m
+[32m+[m[32m## Token-Efficiency Rules[m
+[32m+[m
+[32m+[m[32m- Keep responses and generated documentation minimal and scoped to the[m
+[32m+[m[32m  request.[m
+[32m+[m[32m- Do not restate unchanged context.[m
+[32m+[m[32m- Do not produce speculative code, docs, or explanations for[m
+[32m+[m[32m  out-of-scope modules.[m
+[32m+[m[32m- Prefer concise diffs over full-file rewrites when editing existing[m
+[32m+[m[32m  files.[m
+[1mdiff --git a/PROJECT_STATE.md b/PROJECT_STATE.md[m
+[1mindex e69de29..d906229 100644[m
+[1m--- a/PROJECT_STATE.md[m
+[1m+++ b/PROJECT_STATE.md[m
+[36m@@ -0,0 +1,30 @@[m
+[32m+[m[32m# Project State[m
+[32m+[m
+[32m+[m[32m## Current Phase[m
+[32m+[m
+[32m+[m[32mPhase 02 — Domain / Pydantic Models[m
+[32m+[m
+[32m+[m[32m## Status[m
+[32m+[m
+[32m+[m[32mCOMPLETED[m
+[32m+[m
+[32m+[m[32m## Completed Work[m
+[32m+[m
+[32m+[m[32m- Foundation completed[m
+[32m+[m[32m- Domain / Pydantic Models completed[m
+[32m+[m[32m- Implemented:[m
+[32m+[m[32m  - Station[m
+[32m+[m[32m  - Train[m
+[32m+[m[32m  - Track[m
+[32m+[m[32m  - Signal / Switch[m
+[32m+[m[32m  - CandidateAction[m
+[32m+[m[32m  - SafetyValidationResult[m
+[32m+[m[32m  - Recommendation[m
+[32m+[m
+[32m+[m[32m## Tests[m
+[32m+[m
+[32m+[m[32m38 unit tests passed.[m
+[32m+[m
+[32m+[m[32m## Next Module[m
+[32m+[m
+[32m+[m[32mPhase 03 — Database[m
+\ No newline at end of file[m
+[1mdiff --git a/ROADMAP.md b/ROADMAP.md[m
+[1mindex e69de29..cc7ef21 100644[m
+[1m--- a/ROADMAP.md[m
+[1m+++ b/ROADMAP.md[m
+[36m@@ -0,0 +1,38 @@[m
+[32m+[m[32m# ROADMAP.md[m
+[32m+[m
+[32m+[m[32mThis roadmap defines the module build sequence for the AI-Assisted[m
+[32m+[m[32mRailway Traffic Decision Support System. Phases are ordered so that a[m
+[32m+[m[32mmodule's actual dependencies (see "Dependency Direction" in[m
+[32m+[m[32m`CLAUDE.md`, which is a dependency map, not a single linear chain) are[m
+[32m+[m[32mbuilt before it. A phase should not begin until its required upstream[m
+[32m+[m[32mmodules are complete (see `PROJECT_STATE.md` for current status).[m
+[32m+[m
+[32m+[m[32m| Phase | Name | Notes |[m
+[32m+[m[32m|---|---|---|[m
+[32m+[m[32m| 01 | Foundation | Repo structure, docs, tooling baseline |[m
+[32m+[m[32m| 02 | Domain / Pydantic Models (`models`) | Shared typed contracts: `station`, `train`, `track`, `signal_switch`, `candidate_action`, `safety_result`, `recommendation` |[m
+[32m+[m[32m| 03 | Database | SQLAlchemy schema and persistence layer (`db`) |[m
+[32m+[m[32m| 04 | Ingestion | `ingest(raw_payload) -> RawRecord` |[m
+[32m+[m[32m| 05 | Validation | `validate(raw_record) -> ValidatedRecord \| ValidationError[]` |[m
+[32m+[m[32m| 06 | Graph / NetworkX | `build_graph`, `get_graph` — railway topology |[m
+[32m+[m[32m| 07 | State Manager | `apply_update`, `get_current_state`, `get_state_at` |[m
+[32m+[m[32m| 08 | Simulation / SimPy | `run_projection(state_snapshot, horizon_minutes) -> SimulatedTimeline` |[m
+[32m+[m[32m| 09 | Conflict Detection | `detect_conflicts(state_snapshot, simulated_timeline=None) -> Conflict[]` |[m
+[32m+[m[32m| 10 | XGBoost Prediction | `predict_risk(conflict, features) -> RiskScore` |[m
+[32m+[m[32m| 11 | SHAP Explanation | `explain(risk_model, features) -> FeatureContribution[]` |[m
+[32m+[m[32m| 12 | What-If Engine | `generate_scenarios(conflict, state_snapshot) -> CandidateAction[]` |[m
+[32m+[m[32m| 13 | Safety Validation | `validate_action(candidate_action, state_snapshot) -> SafetyValidationResult` (independent of prediction/optimization internals) |[m
+[32m+[m[32m| 14 | OR-Tools Optimization | `optimize(candidate_actions, constraints, objective) -> RankedCandidateAction[]` |[m
+[32m+[m[32m| 15 | Ranking | `rank(safety_passed_actions, risk_scores, confidence) -> Recommendation[]` |[m
+[32m+[m[32m| 16 | Orchestration | `handle_state_change(event) -> Recommendation[]` |[m
+[32m+[m[32m| 17 | Audit | Decision-trail recording for auditability |[m
+[32m+[m[32m| 18 | FastAPI REST API | Expose backend functionality over REST |[m
+[32m+[m[32m| 19 | WebSocket | Real-time state/recommendation streaming |[m
+[32m+[m[32m| 20 | Frontend | React + TypeScript UI, communicates only via REST/WebSocket |[m
+[32m+[m[32m| 21 | Integration Testing | Cross-module integration test coverage |[m
+[32m+[m[32m| 22 | Evaluation | End-to-end system evaluation against project goals |[m
+[32m+[m
+[32m+[m[32m## Current Status[m
+[32m+[m
+[32m+[m[32mSee `PROJECT_STATE.md` for the current phase, completed work, and next[m
+[32m+[m[32mmodule.[m
