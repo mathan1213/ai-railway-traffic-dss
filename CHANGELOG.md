@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file.
 
 ## [unreleased]
 
+### 2026-08-25 — DSS prototype stability and validation
+
+- Preserved the existing `/predict` risk-prediction route and ML model usage.
+- Added demo railway network, train, signal, and block data for the decision-support prototype.
+- Added block-planning logic for corridor conflict analysis, feasible-window evaluation, and AI recommendation generation.
+- Added frontend dashboard enhancements for the network graph, selected train details, and recommendation cards.
+- Fixed ISO datetime normalization so request windows are compared correctly in UTC.
+- Added SimPy movement simulation, XGBoost DSS risk prediction, SHAP explanations,
+  and OR-Tools CP-SAT action optimization.
+- Added free-window allocation that checks projected block occupancy and work
+  overlaps before assigning a department request.
+- Verified the backend regression suite passes: `4 passed`.
+
 ### 2026-08-24 — Domain / Pydantic Models Completed
 
 - Completed Phase 02 — Domain / Pydantic Models.
