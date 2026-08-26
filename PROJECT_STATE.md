@@ -2,7 +2,7 @@
 
 ## Current Phase
 
-Phase 02 — Domain / Pydantic Models
+Phase 03 — Database
 
 ## Status
 
@@ -12,19 +12,21 @@ COMPLETED
 
 - Foundation completed
 - Domain / Pydantic Models completed
-- Implemented:
-  - Station
-  - Train
-  - Track
-  - Signal / Switch
-  - CandidateAction
-  - SafetyValidationResult
-  - Recommendation
+- Database completed
+  - SQLAlchemy ORM models for all 7 domain models (`stations`,
+    `tracks`, `signals`, `switches`, `trains`, `candidate_actions`,
+    `safety_validation_results`, `recommendations`)
+  - Domain (Pydantic) <-> ORM converters
+  - Engine/session management (`app/db/session.py`), SQLite default,
+    `DATABASE_URL` override
+  - Alembic migrations (`app/db/migrations/`), initial schema
+    revision verified upgrade/downgrade
+  - `backend/requirements.txt` added
 
 ## Tests
 
-38 unit tests passed.
+50 unit tests passed (38 domain model tests + 12 new database tests).
 
 ## Next Module
 
-Phase 03 — Database
+Phase 04 — Ingestion
